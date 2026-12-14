@@ -18,6 +18,8 @@ public sealed class Order
 {
     public const string Currency = "PHP";
     public const int ActorMaxLength = 60;
+    public const int PaymentIdMaxLength = 64;
+    public const int CheckoutUrlMaxLength = 300;
 
     private readonly List<OrderLine> _lines = [];
     private readonly List<OrderStatusChange> _history = [];
@@ -73,6 +75,18 @@ public sealed class Order
     /// <summary>An unpaid order expires at this time and its stock is returned.</summary>
     public DateTime ExpiresUtc { get; private set; }
 
+    /// <summary>The payment at the gateway, once the customer has started paying.</summary>
+    public string? PaymentId { get; private set; }
+
+    /// <summary>The gateway's hosted payment page for <see cref="PaymentId"/>.</summary>
+    public string? CheckoutUrl { get; private set; }
+
+    /// <summary>
+    /// Set when a payment arrived after the order had already stopped waiting for one (expired,
+    /// cancelled or failed) and was therefore refunded automatically.
+    /// </summary>
+    public DateTime? LatePaymentRefundedUtc { get; private set; }
+
     /// <summary>Incremented by every change; an optimistic-concurrency token.</summary>
     public int Version { get; private set; }
 
@@ -91,6 +105,60 @@ public sealed class Order
 
         _history.Add(new OrderStatusChange(Id, Status, to, actor, nowUtc));
         Status = to;
+        Version++;
+    }
+
+    /// <summary>Links the order to a payment session at the gateway. Repeating it with the same payment is a no-op.</summary>
+    public void AttachPayment(string paymentId, string checkoutUrl)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(paymentId);
+        ArgumentException.ThrowIfNullOrWhiteSpace(checkoutUrl);
+        if (Status != OrderStatus.PendingPayment)
+        {
+            throw new DomainValidationException("status", $"An order that is {Status} is not waiting for a payment.");
+        }
+
+        if (PaymentId == paymentId)
+        {
+            return;
+        }
+
+        if (PaymentId is not null)
+        {
+            throw new InvalidOperationException($"Order {Id} already has payment {PaymentId}.");
+        }
+
+        if (paymentId.Length > PaymentIdMaxLength || checkoutUrl.Length > CheckoutUrlMaxLength)
+        {
+            throw new ArgumentException("Payment id or checkout URL is too long.");
+        }
+
+        PaymentId = paymentId;
+        CheckoutUrl = checkoutUrl;
+        Version++;
+    }
+
+    /// <summary>The gateway reports that the payment went through.</summary>
+    public void MarkPaid(string paymentId, DateTime nowUtc)
+    {
+        TransitionTo(OrderStatus.Paid, Actor.PaymentGateway, nowUtc);
+        PaymentId ??= paymentId;
+    }
+
+    /// <summary>True if a successful payment for this order now has to be given back.</summary>
+    public bool NeedsLatePaymentRefund =>
+        LatePaymentRefundedUtc is null
+        && Status is OrderStatus.Expired or OrderStatus.Cancelled or OrderStatus.PaymentFailed;
+
+    /// <summary>Records that a payment which arrived too late was refunded. The order's status does not change.</summary>
+    public void RecordLatePaymentRefund(DateTime nowUtc)
+    {
+        if (!NeedsLatePaymentRefund)
+        {
+            throw new InvalidOperationException($"Order {Id} ({Status}) has no late payment to refund.");
+        }
+
+        LatePaymentRefundedUtc = nowUtc;
         Version++;
     }
 }

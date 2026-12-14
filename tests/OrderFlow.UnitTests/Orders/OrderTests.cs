@@ -78,4 +78,71 @@ public class OrderTests
         Assert.Equal(OrderStatus.Cancelled, order.Status);
         Assert.Equal(2, order.History.Count);
     }
+
+    [Fact]
+    public void Attaching_the_same_payment_twice_is_a_no_op_but_a_different_one_is_refused()
+    {
+        var order = NewOrder(Line("MUG-1", 100m, 1));
+
+        order.AttachPayment("pay_1", "http://pay/1");
+        var version = order.Version;
+        order.AttachPayment("pay_1", "http://pay/1");
+
+        Assert.Equal(version, order.Version);
+        Assert.Equal("pay_1", order.PaymentId);
+        Assert.Throws<InvalidOperationException>(() => order.AttachPayment("pay_2", "http://pay/2"));
+    }
+
+    [Fact]
+    public void Only_an_order_waiting_for_payment_can_get_a_payment_session()
+    {
+        var order = NewOrder(Line("MUG-1", 100m, 1));
+        order.TransitionTo(OrderStatus.Expired, Actor.Expiry, Now.AddMinutes(16));
+
+        var error = Assert.Throws<DomainValidationException>(() => order.AttachPayment("pay_1", "http://pay/1"));
+        Assert.Contains("status", error.Errors.Keys);
+    }
+
+    [Fact]
+    public void Marking_paid_records_the_gateway_as_the_actor()
+    {
+        var order = NewOrder(Line("MUG-1", 100m, 1));
+
+        order.MarkPaid("pay_1", Now.AddMinutes(2));
+
+        Assert.Equal(OrderStatus.Paid, order.Status);
+        Assert.Equal("pay_1", order.PaymentId);
+        Assert.Equal(Actor.PaymentGateway, order.History[^1].Actor);
+    }
+
+    [Theory]
+    [InlineData(OrderStatus.Expired, true)]
+    [InlineData(OrderStatus.Cancelled, true)]
+    [InlineData(OrderStatus.PaymentFailed, true)]
+    [InlineData(OrderStatus.PendingPayment, false)]
+    [InlineData(OrderStatus.Paid, false)]
+    public void A_payment_needs_refunding_only_when_the_order_stopped_waiting_for_it(OrderStatus status, bool needsRefund)
+    {
+        var order = NewOrder(Line("MUG-1", 100m, 1));
+        if (status != OrderStatus.PendingPayment)
+        {
+            order.TransitionTo(status, Actor.Expiry, Now.AddMinutes(16));
+        }
+
+        Assert.Equal(needsRefund, order.NeedsLatePaymentRefund);
+    }
+
+    [Fact]
+    public void A_late_payment_is_refunded_only_once()
+    {
+        var order = NewOrder(Line("MUG-1", 100m, 1));
+        order.TransitionTo(OrderStatus.Expired, Actor.Expiry, Now.AddMinutes(16));
+
+        order.RecordLatePaymentRefund(Now.AddMinutes(17));
+
+        Assert.Equal(Now.AddMinutes(17), order.LatePaymentRefundedUtc);
+        Assert.Equal(OrderStatus.Expired, order.Status);
+        Assert.False(order.NeedsLatePaymentRefund);
+        Assert.Throws<InvalidOperationException>(() => order.RecordLatePaymentRefund(Now.AddMinutes(18)));
+    }
 }
