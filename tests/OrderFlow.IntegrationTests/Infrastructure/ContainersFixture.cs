@@ -14,6 +14,7 @@ public sealed class ContainersFixture : IAsyncLifetime
 {
     private readonly MySqlContainer _mySql = new MySqlBuilder("mysql:8.4")
         .WithUsername("root") // root may create a separate database per test app
+        .WithCommand("--max-connections=1000") // many test apps, each with its own connection pool, run in parallel
         .Build();
 
     private readonly RedisContainer _redis = new RedisBuilder("redis:8.2").Build();

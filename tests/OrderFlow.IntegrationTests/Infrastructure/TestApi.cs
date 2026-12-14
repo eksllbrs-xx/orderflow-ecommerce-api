@@ -1,14 +1,17 @@
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
-using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using OrderFlow.Api.Features.Auth;
 using OrderFlow.Api.Features.Cart;
 using OrderFlow.Api.Features.Checkout;
 using OrderFlow.Api.Features.Orders;
+using OrderFlow.Api.Features.Payments;
 using OrderFlow.Api.Features.Products;
 using OrderFlow.Api.Infrastructure;
+using OrderFlow.Domain.Orders;
 
 namespace OrderFlow.IntegrationTests.Infrastructure;
 
@@ -100,4 +103,62 @@ internal static class TestApi
 
     public static async Task<int> StockOfAsync(this OrderFlowApiFactory factory, Guid productId) =>
         await factory.QueryDbAsync(db => db.Products.Where(p => p.Id == productId).Select(p => p.StockOnHand).SingleAsync(Ct));
+
+    public static async Task<PaymentSessionResponse> StartPaymentAsync(this HttpClient customer, Guid orderId)
+    {
+        var response = await customer.PostAsync($"/api/orders/{orderId}/payment", null, Ct);
+        if (!response.IsSuccessStatusCode)
+        {
+            throw new InvalidOperationException($"{(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(Ct)}");
+        }
+
+        return (await response.Content.ReadFromJsonAsync<PaymentSessionResponse>(Json, Ct))!;
+    }
+
+    /// <summary>Acts as the customer on FakePay's hosted page.</summary>
+    public static Task<HttpResponseMessage> SimulatePaymentAsync(this OrderFlowApiFactory factory, string paymentId, string outcome = "Succeeded") =>
+        factory.FakePay.CreateClient().PostAsJsonAsync($"/v1/payments/{paymentId}/simulate", new { outcome }, Ct);
+
+    /// <summary>Reads a payment as the merchant would.</summary>
+    public static async Task<JsonElement> GetFakePayPaymentAsync(this OrderFlowApiFactory factory, string paymentId)
+    {
+        var client = factory.FakePay.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", FakePayFactory.ApiKey);
+        return await client.GetFromJsonAsync<JsonElement>($"/v1/payments/{paymentId}", Ct);
+    }
+
+    public static Task<Order> OrderAsync(this OrderFlowApiFactory factory, Guid orderId) =>
+        factory.QueryDbAsync(db => db.Orders.AsNoTracking().Include(o => o.History).SingleAsync(o => o.Id == orderId, Ct));
+
+    /// <summary>Polls until <paramref name="condition"/> holds (webhooks arrive asynchronously), failing after a timeout.</summary>
+    public static async Task WaitUntilAsync(Func<Task<bool>> condition, string what, int timeoutSeconds = 15)
+    {
+        var deadline = DateTime.UtcNow.AddSeconds(timeoutSeconds);
+        while (!await condition())
+        {
+            if (DateTime.UtcNow > deadline)
+            {
+                throw new TimeoutException($"Timed out waiting until {what}.");
+            }
+
+            await Task.Delay(25, Ct);
+        }
+    }
+
+    /// <summary>Checkout of one product as a new customer, then start paying. Returns the customer, order and payment.</summary>
+    public static async Task<(HttpClient Customer, OrderResponse Order, PaymentSessionResponse Payment)> OrderAndStartPaymentAsync(
+        this OrderFlowApiFactory factory, Guid productId, int quantity = 1)
+    {
+        var customer = await factory.NewCustomerAsync();
+        await customer.SetCartItemAsync(productId, quantity);
+        var order = await (await customer.CheckoutAsync()).ReadOrderAsync();
+        return (customer, order, await customer.StartPaymentAsync(order.Id));
+    }
+
+    /// <summary>One run of the expiry job, as the background worker would do it.</summary>
+    public static async Task<ExpiryRun> RunExpiryAsync(this OrderFlowApiFactory factory)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        return await scope.ServiceProvider.GetRequiredService<OrderExpiry>().RunOnceAsync(Ct);
+    }
 }

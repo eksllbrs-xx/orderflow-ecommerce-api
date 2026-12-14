@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Time.Testing;
 using OrderFlow.Api.Data;
+using OrderFlow.Api.Infrastructure.Payments;
 
 namespace OrderFlow.IntegrationTests.Infrastructure;
 
@@ -21,7 +22,10 @@ public sealed class OrderFlowApiFactory : WebApplicationFactory<Program>
 
     private readonly Dictionary<string, string?> _settings;
 
-    public OrderFlowApiFactory(ContainersFixture containers, IReadOnlyDictionary<string, string?>? settings = null)
+    public OrderFlowApiFactory(
+        ContainersFixture containers,
+        IReadOnlyDictionary<string, string?>? settings = null,
+        IReadOnlyDictionary<string, string?>? fakePaySettings = null)
     {
         // Defaults first; anything the test passes in wins.
         _settings = new Dictionary<string, string?>
@@ -34,13 +38,27 @@ public sealed class OrderFlowApiFactory : WebApplicationFactory<Program>
             ["SeedAdmin:Email"] = AdminEmail,
             ["SeedAdmin:Password"] = AdminPassword,
             ["Auth:RateLimitPermitLimit"] = "10000",
+            ["Payments:BaseUrl"] = FakePayFactory.BaseUrl,
+            ["Payments:ApiKey"] = FakePayFactory.ApiKey,
+            ["Payments:WebhookSecret"] = FakePayFactory.WebhookSecret,
+            ["Checkout:ExpiryWorkerEnabled"] = "false", // tests run expiry explicitly via OrderExpiry
         };
 
         foreach (var (key, value) in settings ?? new Dictionary<string, string?>())
         {
             _settings[key] = value;
         }
+
+        // FakePay runs in memory too, on the same fake clock; its webhooks reach this API through the tap.
+        Webhooks = new WebhookTap(() => Server.CreateHandler());
+        FakePay = new FakePayFactory(() => Webhooks, Time, fakePaySettings);
     }
+
+    /// <summary>The gateway simulator this API talks to.</summary>
+    public FakePayFactory FakePay { get; }
+
+    /// <summary>Webhook deliveries from FakePay to this API.</summary>
+    public WebhookTap Webhooks { get; }
 
     /// <summary>Settings this app runs with, e.g. to start a second instance on the same database and cache.</summary>
     public IReadOnlyDictionary<string, string?> Settings => _settings;
@@ -75,6 +93,25 @@ public sealed class OrderFlowApiFactory : WebApplicationFactory<Program>
             services.RemoveAll<TimeProvider>();
             services.AddSingleton<TimeProvider>(Time);
             services.ConfigureDbContext<OrderFlowDbContext>(o => o.AddInterceptors(ProductQueries));
+            services.AddHttpClient(FakePayGateway.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => FakePay.Server.CreateHandler());
         });
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            FakePay.Dispose();
+            Webhooks.Dispose();
+        }
+
+        base.Dispose(disposing);
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        await FakePay.DisposeAsync();
+        Webhooks.Dispose();
+        await base.DisposeAsync();
     }
 }
