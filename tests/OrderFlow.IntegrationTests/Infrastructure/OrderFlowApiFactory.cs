@@ -55,6 +55,13 @@ public sealed class OrderFlowApiFactory : WebApplicationFactory<Program>
     /// <summary>Counts SELECTs that read the products table, to observe cache hits and misses.</summary>
     public SqlCounter ProductQueries { get; } = new("`products`");
 
+    /// <summary>Runs a query against this test's database.</summary>
+    public async Task<T> QueryDbAsync<T>(Func<OrderFlowDbContext, Task<T>> query)
+    {
+        await using var scope = Services.CreateAsyncScope();
+        return await query(scope.ServiceProvider.GetRequiredService<OrderFlowDbContext>());
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
