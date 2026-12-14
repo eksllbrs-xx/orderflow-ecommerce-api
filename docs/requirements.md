@@ -44,7 +44,7 @@ OrderFlow handles each of these explicitly, and every case is covered by an auto
 - FR-9 An unpaid order **expires after 15 minutes** (configurable). A background worker releases its stock.
 
 ### Payments
-- FR-10 Checkout creates a payment session at FakePay and returns its checkout URL.
+- FR-10 For an unpaid order, the customer starts a payment session at FakePay and gets its checkout URL. Asking again returns the same session. (Originally part of checkout itself; moved to its own call, see ADR-008.)
 - FR-11 FakePay reports results by webhook. The shop:
   - accepts a webhook only with a valid HMAC-SHA256 signature and a timestamp no more than 5 minutes old
   - processes each webhook event **at most once**, even if it is delivered twice

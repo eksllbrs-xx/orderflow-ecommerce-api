@@ -10,7 +10,7 @@ A REST API for an online shop, built with **ASP.NET Core 10**, **MySQL** and **R
 
 Payments go through **FakePay**, a payment-gateway simulator included in this repository. It has signed webhooks, retries, duplicate deliveries and refunds, so the whole system runs locally **with no third-party account or subscription**.
 
-> **Project status: 🚧 in development (step 3 of 5).** Done: accounts, the product catalog and its cache, the cart, stock reservation and idempotent checkout, order cancellation, health checks, Docker Compose and CI. Next: payments through FakePay with signed webhooks, and order expiry. See the [roadmap](#roadmap).
+> **Project status: 🚧 in development (step 4 of 5).** Done: accounts, the product catalog and its cache, the cart, stock reservation and idempotent checkout, payments through the bundled FakePay simulator with signed webhooks, order expiry, cancellation, health checks, Docker Compose and CI. Next: shipping, delivery and admin refunds. See the [roadmap](#roadmap).
 
 ## What it will demonstrate
 
@@ -19,7 +19,8 @@ Payments go through **FakePay**, a payment-gateway simulator included in this re
 | Two buyers, one item left | Atomic conditional `UPDATE` reserves stock; zero rows updated → `409` | [ADR-002](docs/decisions.md#adr-002-reserve-stock-with-conditional-updates) |
 | Client retries a checkout | `Idempotency-Key` header; the original response is replayed | [ADR-003](docs/decisions.md#adr-003-idempotency-keys-for-checkout) |
 | Webhook delivered twice, forged, or late | HMAC signature + timestamp, event dedupe in the same transaction, refund if paid after expiry | [ADR-004](docs/decisions.md#adr-004-webhook-security-and-exactly-once-effects) |
-| Customer never pays | Background worker expires the order and returns the stock | [requirements](docs/requirements.md) |
+| Customer never pays | Background worker expires the order and returns the stock | [requirements](docs/requirements.md) (FR-9) |
+| Calling a slow gateway | The payment session is its own call, outside the checkout transaction, and safe to repeat | [ADR-008](docs/decisions.md#adr-008-start-the-payment-with-its-own-call-not-inside-checkout) |
 | Heavy product traffic | HybridCache (memory + Redis) with tag invalidation | [ADR-005](docs/decisions.md#adr-005-hybridcache-memory--redis-for-product-reads) |
 
 ## Done so far
@@ -31,6 +32,9 @@ Payments go through **FakePay**, a payment-gateway simulator included in this re
 - **Cart and checkout**: checkout reserves stock for every line in one transaction, saves the prices paid, and empties the cart. If any line is short, nothing is reserved and the response lists the short SKUs
 - **No overselling**: 10 buyers racing for 3 items get exactly 3 orders. A read-check-write version sold all 10 in the same test. Lines are locked in product-id order; processing them in random order produced MySQL deadlocks in the test
 - **Idempotent checkout**: a retried request with the same `Idempotency-Key` gets the original response back (`Idempotent-Replayed: true`) and never a second order, even with 10 copies sent at once
+- **Payments without a paid provider**: `POST /api/orders/{id}/payment` gets a checkout URL from FakePay, a simulator in this repository with a small hosted payment page. Repeating the call returns the same payment
+- **Signed webhooks, applied at most once**: HMAC-SHA256 with a 5-minute timestamp window, checked in constant time. Each event id is recorded in the same transaction as the order change, so a webhook delivered twice is applied once. FakePay retries failed deliveries, and can be set to send every webhook twice
+- **Expiry and late payments**: a background worker expires unpaid orders after 15 minutes and returns their stock. A payment that arrives after that is refunded automatically. When webhooks and the expiry run race for the same orders, every order ends either paid or expired-and-refunded and the stock adds up; with the order's concurrency token removed, the test fails
 - **Cancellation**: a customer can cancel an unpaid order; the stock goes back exactly once, even with 10 simultaneous cancels, and every status change is recorded with who made it
 
 More: [requirements](docs/requirements.md) · [architecture, ERD and payment flow](docs/architecture.md) · [design decisions](docs/decisions.md)
@@ -79,6 +83,8 @@ docs/                          # requirements, architecture, decision records
 | GET | `/api/orders?status&page&pageSize` | signed in | Customers see their own orders, admins see all |
 | GET | `/api/orders/{id}` · `/api/orders/{id}/history` | signed in | One order / its status changes with who made them (`404` for other customers' orders) |
 | POST | `/api/orders/{id}/cancel` | signed in | Cancel an unpaid order and return its stock |
+| POST | `/api/orders/{id}/payment` | customer | Start paying: returns FakePay's `checkoutUrl` (same session if called again) / `409` if not awaiting payment / `503` if the gateway is down |
+| POST | `/api/payments/webhook` | FakePay | Payment results. Needs a valid `FakePay-Signature` header, otherwise `401` |
 | GET | `/health` · `/health/ready` | public | Liveness / readiness (MySQL + Redis) |
 
 All errors use [RFC 9457 ProblemDetails](https://www.rfc-editor.org/rfc/rfc9457). Interactive docs are at `/scalar` in Development: sign in, then use **Authorize** with the `accessToken`.
@@ -100,9 +106,21 @@ docker compose up --build
 - Readiness (checks MySQL and Redis): http://localhost:8080/health/ready
 - FakePay: http://localhost:8090/health
 
+To try a payment: sign up and sign in through `/scalar`, add a product to the cart (create one as the seeded admin first), `POST /api/checkout` with an `Idempotency-Key`, then `POST /api/orders/{id}/payment` and open the returned `checkoutUrl`. Clicking **Pay** on FakePay's page marks the order `Paid` within a moment. Set `FAKEPAY_DUPLICATE_DELIVERIES=true` in `.env` to see the API log every second delivery as a repeat.
+
 ### Option B — run with the .NET SDK
 
-Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download), plus MySQL 8 and Redis (for example `docker compose up mysql redis`).
+Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download), plus MySQL 8 and Redis (for example `docker compose up mysql redis`). Run FakePay and the API in two terminals, with the same API key and webhook secret in both:
+
+```bash
+cd src/OrderFlow.FakePay
+dotnet user-secrets init
+dotnet user-secrets set "FakePay:ApiKey" "<random value, e.g. openssl rand -hex 32>"
+dotnet user-secrets set "FakePay:WebhookSecret" "<another random value>"
+dotnet user-secrets set "FakePay:WebhookUrl" "http://localhost:5135/api/payments/webhook"
+dotnet user-secrets set "FakePay:PublicBaseUrl" "http://localhost:5261"
+dotnet run --launch-profile http    # http://localhost:5261
+```
 
 ```bash
 cd src/OrderFlow.Api
@@ -112,7 +130,10 @@ dotnet user-secrets set "ConnectionStrings:Redis" "localhost:6379"
 dotnet user-secrets set "Jwt:SigningKey" "$(openssl rand -base64 48)"
 dotnet user-secrets set "SeedAdmin:Email" "admin@orderflow.local"
 dotnet user-secrets set "SeedAdmin:Password" "<a long admin password>"
-dotnet run
+dotnet user-secrets set "Payments:BaseUrl" "http://localhost:5261"
+dotnet user-secrets set "Payments:ApiKey" "<the FakePay API key>"
+dotnet user-secrets set "Payments:WebhookSecret" "<the FakePay webhook secret>"
+dotnet run --launch-profile http    # http://localhost:5135
 ```
 
 ### Configuration
@@ -129,6 +150,12 @@ dotnet run
 | `Cache:InstanceName` | `Cache__InstanceName` | Redis key prefix (`orderflow:`) |
 | `Checkout:PaymentWindowMinutes` | `Checkout__PaymentWindowMinutes` | How long an unpaid order holds its stock (15) |
 | `Checkout:IdempotencyKeyHours` / `Checkout:AbandonedKeyMinutes` | `Checkout__…` | Idempotency key lifetime (24 h) / when an unfinished key can be reclaimed (5 min) |
+| `Checkout:ExpiryScanSeconds` / `Checkout:ExpiryWorkerEnabled` | `Checkout__…` | How often the worker looks for expired orders (30 s) / turn it off |
+| `Payments:BaseUrl` / `Payments:ApiKey` / `Payments:WebhookSecret` | `Payments__…` | Where FakePay is, its API key, and the shared webhook secret (all required) |
+| `Payments:WebhookToleranceSeconds` | `Payments__WebhookToleranceSeconds` | Reject webhooks signed longer ago than this (300) |
+| `FakePay:ApiKey` / `FakePay:WebhookSecret` | `FakePay__…` | FakePay's side of the same two secrets (required) |
+| `FakePay:WebhookUrl` / `FakePay:PublicBaseUrl` | `FakePay__…` | Where FakePay sends webhooks / its address in checkout URLs (required) |
+| `FakePay:DuplicateDeliveries` / `FakePay:RetryDelaysSeconds` | `FakePay__…` | Send every webhook twice (off) / retry schedule (`1,5,30,120,600`) |
 | `Database:MigrateOnStartup` | `Database__MigrateOnStartup` | Apply EF migrations at startup (on in Development) |
 | `Serilog:MinimumLevel:Default` | `Serilog__MinimumLevel__Default` | Log level (default `Information`) |
 
@@ -140,7 +167,7 @@ Secrets are never committed. Use `.env` (git-ignored) for Docker, and user-secre
 dotnet test
 ```
 
-The integration tests start disposable MySQL and Redis containers through Testcontainers, so **Docker must be running**. Current suite: **90 tests** (45 unit + 45 integration). They cover the order state machine and order rules, product and cart rules, sign-up and sign-in, roles, rate limiting, catalog search and paging, concurrent stock adjustments, the cart, checkout races and lock ordering, idempotency keys, cancellation, order visibility, the cache (hits, stampede, invalidation, a second instance reading from Redis) and health checks. A SQL-counting interceptor in the tests shows exactly when MySQL is queried.
+The integration tests start disposable MySQL and Redis containers through Testcontainers, so **Docker must be running**. FakePay runs in memory next to the API in each test, wired so that its webhooks reach the API, and both share a fake clock that tests move forward to trigger expiry. Current suite: **133 tests** (65 unit + 68 integration). They cover the order state machine and order rules, product and cart rules, sign-up and sign-in, roles, rate limiting, catalog search and paging, concurrent stock adjustments, the cart, checkout races and lock ordering, idempotency keys, cancellation, order visibility, payment sessions, webhook signatures, duplicate and retried deliveries, expiry (including the worker's own timer), late-payment refunds, the expiry-versus-payment race, the FakePay simulator itself, the cache (hits, stampede, invalidation, a second instance reading from Redis) and health checks. A SQL-counting interceptor in the tests shows exactly when MySQL is queried.
 
 ## Roadmap
 
@@ -148,7 +175,7 @@ The integration tests start disposable MySQL and Redis containers through Testco
 - [x] Skeleton: API + FakePay, health checks, Docker Compose, CI
 - [x] Accounts and product catalog with caching
 - [x] Cart, stock reservation and idempotent checkout
-- [ ] Payments: FakePay sessions, signed webhooks, order expiry
+- [x] Payments: FakePay sessions, signed webhooks, order expiry
 - [ ] Fulfilment, refunds and order history
 
 ## License

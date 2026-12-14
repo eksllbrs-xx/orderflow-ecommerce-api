@@ -5,15 +5,15 @@
 **Context.** Real payment providers need an account, and some need a business registration or charge fees. The project must be free to build and run for anyone who clones it. The engineering that matters is the same with any provider: create a payment session, receive signed and possibly duplicated webhooks, handle refunds.
 
 **Decision.** `OrderFlow.FakePay` is a small ASP.NET Core service in this repository that behaves like a hosted-checkout provider:
-- `POST /v1/payments` creates a payment and returns a checkout URL
-- `POST /v1/payments/{id}/simulate` stands in for the customer paying (or failing to pay) on the hosted page
+- `POST /v1/payments` creates a payment and returns a checkout URL. There is one payment per merchant reference (the order id), so the shop can safely retry this call
+- `GET /pay/{id}` is a minimal hosted payment page with Pay and Decline buttons, and `POST /v1/payments/{id}/simulate` does the same without a browser. A payment can't be completed after its `expiresAt`
 - it sends webhooks signed with HMAC-SHA256 (`t=<unix time>,v1=<hex signature>` over `"<t>.<body>"`), the same scheme Stripe uses, and retries them until it gets a 2xx
 - it can be configured to deliver every webhook twice, to prove that the shop handles duplicates
 - `POST /v1/payments/{id}/refund` refunds a payment
 
-The API talks to it through an `IPaymentGateway` interface, so a real provider would be one new class.
+The merchant endpoints need the API key (`Authorization: Bearer …`). The API talks to FakePay through an `IPaymentGateway` interface, so a real provider would be one new class.
 
-**Consequences.** No money moves and no third-party account is needed. FakePay does not reproduce provider-specific details such as 3-D Secure or disputes.
+**Consequences.** No money moves and no third-party account is needed. FakePay keeps payments in memory, so they are lost when it restarts; that is acceptable for a simulator. It does not reproduce provider-specific details such as 3-D Secure or disputes.
 
 ## ADR-002: Reserve stock with conditional UPDATEs
 
@@ -45,7 +45,7 @@ Admin stock adjustments (deliveries, write-offs) use the same kind of statement:
 - The checkout's own writes (stock, order, emptied cart) and the saved response commit in **one transaction**, so there is never an order without its stored response or the reverse.
 - The response is stored as `longtext`, not MySQL `json`: MySQL rewrites `json` values (key order, spacing), and a replay should be byte-identical. A test caught this.
 
-**Consequences.** Retries are safe for clients that follow the standard pattern (the IETF `Idempotency-Key` HTTP header draft). An expired or abandoned key is currently reclaimed only when the same key is used again; a cleanup job for old rows is planned with the background worker in step 4.
+**Consequences.** Retries are safe for clients that follow the standard pattern (the IETF `Idempotency-Key` HTTP header draft). Keys older than their lifetime are deleted by the same background worker that expires orders; a test checks that a 25-hour-old key goes and a 2-hour-old one stays.
 
 **Verified.** Tests cover: a repeat returns the same body and `Location` with `Idempotent-Replayed: true` and reserves stock once; 10 simultaneous requests with one key create one order (the others get the replay or `409`); a different body gets `422`; a missing key gets `400`; a key is reusable after a failed checkout; two customers can use the same key string.
 
@@ -54,7 +54,18 @@ Admin stock adjustments (deliveries, write-offs) use the same kind of statement:
 **Decision.**
 - **Authenticity:** HMAC-SHA256 over `"<timestamp>.<raw body>"` with a shared secret, compared in constant time (`CryptographicOperations.FixedTimeEquals`). Timestamps older than 5 minutes are rejected to limit replay.
 - **At-most-once effects:** the event id is inserted into `processed_webhooks` in the **same transaction** as the order change. A duplicate delivery hits the primary key, changes nothing and still returns `200`, so the gateway stops retrying.
-- **Races with expiry:** orders carry a `Version` concurrency token. If the expiry worker and a "payment succeeded" webhook race, one loses and retries against the fresh state. A payment that arrives after expiry triggers an automatic refund (FR-12).
+- **Races with expiry:** orders carry a `Version` concurrency token. If the expiry worker and a "payment succeeded" webhook race, one loses: the worker skips the order, and the webhook is applied again to the fresh state. A payment that arrives after expiry triggers an automatic refund (FR-12). The refund call happens inside the transaction: if it fails, nothing is saved, the webhook gets a `503`, and FakePay retries it later. Refunds are idempotent at the gateway.
+- **Wrong amounts:** a "succeeded" event whose amount or currency doesn't match the order is recorded but doesn't mark the order paid.
+- **A payment just after the window:** if a success arrives after `ExpiresUtc` but before the worker has expired the order, the stock is still reserved, so the payment is accepted.
+
+**Consequences.** The order state machine would also reject most repeats on its own (an order can only become `Paid` once). The `processed_webhooks` table still matters: it makes "at most once" explicit for every event type, including ones whose effect isn't guarded by a status, and it records what was done with each event.
+
+**Verified.**
+- Signatures: a missing, wrong-secret, more-than-5-minutes-old, tampered or malformed signature gets `401`; unit tests check the parser and the time window. FakePay's own signatures verify with the API's checker.
+- Duplicates: with FakePay set to deliver every webhook twice, the first delivery is answered `paid` and the second `duplicate`, both with `200`. The order has one `Paid` history entry and `processed_webhooks` has one row. The same was seen in Docker Compose.
+- Retries: with the first 3 deliveries failing, FakePay's 4th attempt marks the order paid.
+- Late payment: with webhooks held back until after the order expired, the payment is refunded at FakePay, the order stays `Expired` and the stock is returned once.
+- Race: 12 paid orders, webhooks released at the same moment the expiry runs. Every order ends either `Paid` or `Expired` with its payment refunded, and the stock matches. In 4 runs the split was 11 paid and 1 refunded each time, so both paths ran. With the `Version` concurrency token removed, this test (and the simultaneous-cancel test) failed in 3 of 3 runs.
 
 ## ADR-005: HybridCache (memory + Redis) for product reads
 
@@ -79,8 +90,18 @@ Admin stock adjustments (deliveries, write-offs) use the same kind of statement:
 
 **Decision.** Register / login with hashed passwords and a 60-minute JWT access token. Roles: `Customer`, `Admin`, with the first admin seeded from configuration.
 
-**Consequences.** Smaller auth surface. Refresh tokens are listed as a known gap rather than half-implemented.
+**Consequences.** Smaller auth surface. Refresh tokens are listed as a known gap rather than half-implemented. Token lifetimes are checked against the app's `TimeProvider`, the same clock that issues them; a test moves that clock 61 minutes ahead and sees the token rejected.
 
 ## ADR-007: Same base stack as ClinicBook
 
 .NET 10 LTS, EF Core 10 with Oracle's `MySql.EntityFrameworkCore` provider, MySQL 8.4, xUnit v3 with Testcontainers, Serilog, RFC 9457 ProblemDetails, OpenAPI with Scalar. All are free and open source. Integration tests run the API and FakePay in-process with `WebApplicationFactory`, wired to each other through in-memory HTTP handlers, so tests need no network ports.
+
+## ADR-008: Start the payment with its own call, not inside checkout
+
+**Context.** The first plan (FR-10) had checkout call FakePay and return the checkout URL. Doing that inside the checkout transaction would keep the product rows locked while waiting on the gateway. Doing it after the commit leaves a window where the order exists, the call fails or the process dies, and the stored idempotent response has no payment in it.
+
+**Decision.** Checkout stays one database transaction and returns the order. `POST /api/orders/{id}/payment` then creates the payment session, outside any transaction, and stores the payment id on the order. FakePay keeps one payment per reference (the order id), and the endpoint returns the stored session if there is one, so repeating the call, or racing two calls, yields the same payment. The gateway's `expiresAt` is the order's own expiry.
+
+**Consequences.** Clients make two calls instead of one, which is also how many hosted-checkout providers work (create the order, then the payment). If the gateway is down, the order simply stays unpaid (the endpoint answers `503`) and the customer can try again until the order expires.
+
+**Verified.** Five parallel first requests produce one payment at FakePay and the same id on the order. With a wrong gateway API key the endpoint returns `503` and the order stays `PendingPayment` without a payment id.
