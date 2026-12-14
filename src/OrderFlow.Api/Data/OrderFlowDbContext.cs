@@ -1,6 +1,8 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using OrderFlow.Domain.Cart;
 using OrderFlow.Domain.Catalog;
+using OrderFlow.Domain.Orders;
 using OrderFlow.Domain.Users;
 
 namespace OrderFlow.Api.Data;
@@ -10,6 +12,12 @@ public sealed class OrderFlowDbContext(DbContextOptions<OrderFlowDbContext> opti
     public DbSet<User> Users => Set<User>();
 
     public DbSet<Product> Products => Set<Product>();
+
+    public DbSet<CartItem> CartItems => Set<CartItem>();
+
+    public DbSet<Order> Orders => Set<Order>();
+
+    public DbSet<IdempotencyRecord> IdempotencyKeys => Set<IdempotencyRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

@@ -2,6 +2,9 @@ using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using OrderFlow.Api.Data;
 using OrderFlow.Api.Features.Auth;
+using OrderFlow.Api.Features.Cart;
+using OrderFlow.Api.Features.Checkout;
+using OrderFlow.Api.Features.Orders;
 using OrderFlow.Api.Features.Products;
 using OrderFlow.Api.Infrastructure;
 using OrderFlow.Api.Infrastructure.Auth;
@@ -36,6 +39,11 @@ builder.Services.AddValidation();
 builder.Services.AddOpenApi(options => options.AddDocumentTransformer<BearerSecuritySchemeTransformer>());
 builder.Services.AddOrderFlowHealthChecks();
 builder.Services.AddOrderFlowAuth();
+builder.Services.AddOptions<CheckoutOptions>()
+    .BindConfiguration(CheckoutOptions.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+builder.Services.AddScoped<IdempotencyGate>();
 
 var app = builder.Build();
 
@@ -56,6 +64,9 @@ if (app.Environment.IsDevelopment())
 app.MapOrderFlowHealthChecks();
 app.MapAuthEndpoints();
 app.MapProductEndpoints();
+app.MapCartEndpoints();
+app.MapCheckoutEndpoints();
+app.MapOrderEndpoints();
 
 app.Run();
 
