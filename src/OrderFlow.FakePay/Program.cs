@@ -1,3 +1,6 @@
+using System.Text.Json.Serialization;
+using OrderFlow.FakePay;
+using OrderFlow.FakePay.Payments;
 using Scalar.AspNetCore;
 using Serilog;
 
@@ -13,6 +16,17 @@ builder.Services.AddSerilog((services, logger) => logger
 builder.Services.AddProblemDetails();
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks();
+builder.Services.AddValidation();
+builder.Services.ConfigureHttpJsonOptions(o => o.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.AddOptions<FakePayOptions>()
+    .BindConfiguration(FakePayOptions.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<PaymentStore>();
+builder.Services.AddSingleton<WebhookOutbox>();
+builder.Services.AddHostedService<WebhookDispatcher>();
+builder.Services.AddHttpClient(WebhookDispatcher.HttpClientName, http => http.Timeout = TimeSpan.FromSeconds(10));
 
 var app = builder.Build();
 
@@ -27,6 +41,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.MapHealthChecks("/health").WithTags("Health");
+app.MapPaymentEndpoints();
 
 app.Run();
 
