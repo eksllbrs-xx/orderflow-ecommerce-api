@@ -3,6 +3,8 @@
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.15" />
     <PackageReference Include="Scalar.AspNetCore" Version="3.4.3" />
     <PackageReference Include="Serilog.AspNetCore" Version="11.0.1" />
+    <!-- Security pin: System.Text.Json 11.0.0 (via Serilog's Microsoft.Extensions.DependencyModel) is flagged by NuGet audit (NU1903). -->
+    <PackageReference Include="System.Text.Json" Version="11.0.1" />
   </ItemGroup>
 
 </Project>

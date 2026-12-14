@@ -12,6 +12,11 @@
     <PackageReference Include="MySql.EntityFrameworkCore" Version="10.0.12" />
     <PackageReference Include="Scalar.AspNetCore" Version="3.4.3" />
     <PackageReference Include="Serilog.AspNetCore" Version="11.0.1" />
+    <!-- Security pins for transitive packages flagged by NuGet audit (NU1903):
+         System.Text.Json 11.0.0 (via Serilog's Microsoft.Extensions.DependencyModel) and
+         Microsoft.Bcl.Cryptography 10.0.2 (via Microsoft.IdentityModel.Tokens). Remove once those packages ship fixed versions. -->
+    <PackageReference Include="System.Text.Json" Version="11.0.1" />
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
