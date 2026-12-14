@@ -10,7 +10,7 @@ A REST API for an online shop, built with **ASP.NET Core 10**, **MySQL** and **R
 
 Payments go through **FakePay**, a payment-gateway simulator included in this repository. It has signed webhooks, retries, duplicate deliveries and refunds, so the whole system runs locally **with no third-party account or subscription**.
 
-> **Project status: 🚧 in development (step 2 of 5).** Done: accounts, the product catalog and its cache, health checks, Docker Compose and CI. Next: cart, stock reservation and idempotent checkout. See the [roadmap](#roadmap).
+> **Project status: 🚧 in development (step 3 of 5).** Done: accounts, the product catalog and its cache, the cart, stock reservation and idempotent checkout, order cancellation, health checks, Docker Compose and CI. Next: payments through FakePay with signed webhooks, and order expiry. See the [roadmap](#roadmap).
 
 ## What it will demonstrate
 
@@ -27,7 +27,11 @@ Payments go through **FakePay**, a payment-gateway simulator included in this re
 - Customer sign-up and sign-in with hashed passwords and JWT access tokens; the first admin is seeded from configuration; per-IP rate limit on `/api/auth/*`; the same error for an unknown email and a wrong password
 - Product catalog: create, update, deactivate; search by name or SKU, category filter, sorting, paging; prices in PHP with at most two decimals; unique SKUs
 - **Atomic stock adjustments**: 20 simultaneous deliveries all count (a read-then-write version lost 16 of them in a test)
-- **Product cache**: memory + Redis via HybridCache. Repeat reads skip MySQL, 50 simultaneous misses cause one query, a second API instance reads from Redis, and every product change clears the cache. All of this is shown by tests
+- **Product cache**: memory + Redis via HybridCache. Repeat reads skip MySQL, 50 simultaneous misses cause one query, a second API instance reads from Redis, and every admin change clears the cache. All of this is shown by tests
+- **Cart and checkout**: checkout reserves stock for every line in one transaction, saves the prices paid, and empties the cart. If any line is short, nothing is reserved and the response lists the short SKUs
+- **No overselling**: 10 buyers racing for 3 items get exactly 3 orders. A read-check-write version sold all 10 in the same test. Lines are locked in product-id order; processing them in random order produced MySQL deadlocks in the test
+- **Idempotent checkout**: a retried request with the same `Idempotency-Key` gets the original response back (`Idempotent-Replayed: true`) and never a second order, even with 10 copies sent at once
+- **Cancellation**: a customer can cancel an unpaid order; the stock goes back exactly once, even with 10 simultaneous cancels, and every status change is recorded with who made it
 
 More: [requirements](docs/requirements.md) · [architecture, ERD and payment flow](docs/architecture.md) · [design decisions](docs/decisions.md)
 
@@ -69,6 +73,12 @@ docs/                          # requirements, architecture, decision records
 | GET | `/api/products/{id}` | public | One product (cached) |
 | POST · PUT | `/api/products` · `/api/products/{id}` | admin | Create (`409` on duplicate SKU) / update or deactivate |
 | POST | `/api/products/{id}/stock-adjustments` | admin | Add or remove stock (`409` if it would go below zero) |
+| GET | `/api/cart` | customer | Cart lines with current prices, an `available` flag per line, subtotal |
+| PUT · DELETE | `/api/cart/items/{productId}` | customer | Set a line's quantity (1–99) / remove it; `DELETE /api/cart` empties the cart |
+| POST | `/api/checkout` | customer | Place an order from the cart. Needs an `Idempotency-Key` header → `201` / `409` with `unavailableSkus` / `422` key reused for a different request |
+| GET | `/api/orders?status&page&pageSize` | signed in | Customers see their own orders, admins see all |
+| GET | `/api/orders/{id}` · `/api/orders/{id}/history` | signed in | One order / its status changes with who made them (`404` for other customers' orders) |
+| POST | `/api/orders/{id}/cancel` | signed in | Cancel an unpaid order and return its stock |
 | GET | `/health` · `/health/ready` | public | Liveness / readiness (MySQL + Redis) |
 
 All errors use [RFC 9457 ProblemDetails](https://www.rfc-editor.org/rfc/rfc9457). Interactive docs are at `/scalar` in Development: sign in, then use **Authorize** with the `accessToken`.
@@ -117,6 +127,8 @@ dotnet run
 | `Auth:RateLimitPermitLimit` / `Auth:RateLimitWindowSeconds` | `Auth__…` | Auth rate limit per IP (10 per 60 s) |
 | `Cache:ProductSeconds` / `Cache:LocalSeconds` | `Cache__…` | How long product reads stay in Redis / in memory (60 s / 10 s) |
 | `Cache:InstanceName` | `Cache__InstanceName` | Redis key prefix (`orderflow:`) |
+| `Checkout:PaymentWindowMinutes` | `Checkout__PaymentWindowMinutes` | How long an unpaid order holds its stock (15) |
+| `Checkout:IdempotencyKeyHours` / `Checkout:AbandonedKeyMinutes` | `Checkout__…` | Idempotency key lifetime (24 h) / when an unfinished key can be reclaimed (5 min) |
 | `Database:MigrateOnStartup` | `Database__MigrateOnStartup` | Apply EF migrations at startup (on in Development) |
 | `Serilog:MinimumLevel:Default` | `Serilog__MinimumLevel__Default` | Log level (default `Information`) |
 
@@ -128,14 +140,14 @@ Secrets are never committed. Use `.env` (git-ignored) for Docker, and user-secre
 dotnet test
 ```
 
-The integration tests start disposable MySQL and Redis containers through Testcontainers, so **Docker must be running**. Current suite: **57 tests** (32 unit + 25 integration). They cover the order state machine, product rules, sign-up and sign-in, roles, rate limiting, catalog search and paging, concurrent stock adjustments, the cache (hits, stampede, invalidation, a second instance reading from Redis) and health checks. A SQL-counting interceptor in the tests shows exactly when MySQL is queried.
+The integration tests start disposable MySQL and Redis containers through Testcontainers, so **Docker must be running**. Current suite: **90 tests** (45 unit + 45 integration). They cover the order state machine and order rules, product and cart rules, sign-up and sign-in, roles, rate limiting, catalog search and paging, concurrent stock adjustments, the cart, checkout races and lock ordering, idempotency keys, cancellation, order visibility, the cache (hits, stampede, invalidation, a second instance reading from Redis) and health checks. A SQL-counting interceptor in the tests shows exactly when MySQL is queried.
 
 ## Roadmap
 
 - [x] Requirements, architecture and decision records
 - [x] Skeleton: API + FakePay, health checks, Docker Compose, CI
 - [x] Accounts and product catalog with caching
-- [ ] Cart, stock reservation and idempotent checkout
+- [x] Cart, stock reservation and idempotent checkout
 - [ ] Payments: FakePay sessions, signed webhooks, order expiry
 - [ ] Fulfilment, refunds and order history
 

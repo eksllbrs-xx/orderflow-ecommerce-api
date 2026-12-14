@@ -27,7 +27,10 @@ The API talks to it through an `IPaymentGateway` interface, so a real provider w
 
 Admin stock adjustments (deliveries, write-offs) use the same kind of statement: `SET StockOnHand = StockOnHand + @delta WHERE … AND StockOnHand + @delta >= 0`. Editing a product's name or price saves only the changed columns, so it never overwrites stock either. A `CHECK (StockOnHand >= 0)` constraint backs this up in the database.
 
-**Verified so far.** A test sends 20 simultaneous "+5" adjustments and expects exactly 100. With the atomic statement replaced by read-then-write, the same test ended at **20**: 16 of the 20 deliveries were lost.
+**Verified.** Each check was broken on purpose to confirm the test notices:
+- Stock adjustments: a test sends 20 simultaneous "+5" adjustments and expects exactly 100. With the atomic statement replaced by read-then-write, it ended at **20**: 16 of the 20 deliveries were lost.
+- Checkout: 10 customers race for 3 items and the test expects exactly 3 orders and stock 0. With the reservation replaced by read-check-write, **all 10** checkouts succeeded.
+- Lock order: 20 customers check out the same two products, half with them in the cart in each order. With lines processed in random order instead of by product id, MySQL reported `Deadlock found when trying to get lock` and the test failed in 3 of 3 runs. With the fixed order it passes.
 
 ## ADR-003: Idempotency keys for checkout
 
@@ -36,10 +39,15 @@ Admin stock adjustments (deliveries, write-offs) use the same kind of statement:
 **Decision.** `POST /api/checkout` requires an `Idempotency-Key` header (1–100 characters, chosen by the client, typically a UUID). Keys are stored per user with a SHA-256 hash of the request body.
 - The key row is inserted **before** the work is done, with no response yet. The primary key `(UserId, Key)` makes concurrent duplicates fail fast with `409 Request in progress`.
 - When the work finishes, the response (status + body) is saved on the key row, and repeats get exactly that response.
-- Same key with a different body returns `422`. Keys expire after 24 hours.
-- If the work fails with an error, the key row is deleted, so the client can retry with the same key.
+- Same key with a different body returns `422`. Keys expire after 24 hours (`Checkout:IdempotencyKeyHours`).
+- If the work fails (an empty cart, not enough stock, an exception), the key row is deleted, so the client can retry with the same key.
+- A key row that never got a response (the process died mid-request) is treated as abandoned after 5 minutes (`Checkout:AbandonedKeyMinutes`) and can be claimed again.
+- The checkout's own writes (stock, order, emptied cart) and the saved response commit in **one transaction**, so there is never an order without its stored response or the reverse.
+- The response is stored as `longtext`, not MySQL `json`: MySQL rewrites `json` values (key order, spacing), and a replay should be byte-identical. A test caught this.
 
-**Consequences.** Retries are safe for clients that follow the standard pattern (the IETF `Idempotency-Key` HTTP header draft). The stored responses use some extra storage, cleaned up by age.
+**Consequences.** Retries are safe for clients that follow the standard pattern (the IETF `Idempotency-Key` HTTP header draft). An expired or abandoned key is currently reclaimed only when the same key is used again; a cleanup job for old rows is planned with the background worker in step 4.
+
+**Verified.** Tests cover: a repeat returns the same body and `Location` with `Idempotent-Replayed: true` and reserves stock once; 10 simultaneous requests with one key create one order (the others get the replay or `409`); a different body gets `422`; a missing key gets `400`; a key is reusable after a failed checkout; two customers can use the same key string.
 
 ## ADR-004: Webhook security and exactly-once effects
 
@@ -55,7 +63,7 @@ Admin stock adjustments (deliveries, write-offs) use the same kind of statement:
 **Decision.** .NET's `HybridCache` with Redis as the shared second level. Product detail and list pages are cached for 60 seconds and tagged `products`. Every product write removes that tag. HybridCache also prevents a "stampede": many simultaneous misses for the same key cause one database query, not many.
 
 **Consequences.**
-- Stock numbers on product pages can be up to 60 seconds old *if they change outside the API*. Changes made through the API clear the cache straight away. That's acceptable because checkout always checks stock in the database (ADR-002).
+- Stock numbers on product pages can be up to 60 seconds old *if they change outside the API, or through checkout and cancellation*. Admin edits and stock adjustments clear the cache straight away. Checkout and cancel deliberately don't: every order would otherwise empty the catalog cache, removing most of its benefit. That's acceptable because checkout always checks stock in the database (ADR-002).
 - Each API instance also keeps entries in its own memory. With several instances, an invalidation reaches the others' memory only when that copy expires, so memory entries last 10 seconds (`Cache:LocalSeconds`) and Redis entries 60.
 - HybridCache treats an entry stamped at the very instant of a tag invalidation as invalidated. This errs on the safe side. It showed up in the tests, whose clock was frozen, and made every entry stale until the test clock was allowed to tick.
 
