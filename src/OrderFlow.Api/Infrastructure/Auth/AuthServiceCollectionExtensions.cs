@@ -33,7 +33,7 @@ public static class AuthServiceCollectionExtensions
 
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
-            .Configure<IOptions<JwtOptions>>((bearer, jwt) =>
+            .Configure<IOptions<JwtOptions>, TimeProvider>((bearer, jwt, time) =>
             {
                 bearer.MapInboundClaims = false; // keep "sub", "role", "name" as issued
                 bearer.TokenValidationParameters = new TokenValidationParameters
@@ -45,6 +45,16 @@ public static class AuthServiceCollectionExtensions
                     NameClaimType = TokenService.NameClaim,
                     RoleClaimType = TokenService.RoleClaim,
                     ClockSkew = TimeSpan.FromSeconds(30),
+
+                    // Check expiry against the app's TimeProvider, the same clock TokenService issues with.
+                    // (The default check reads the system clock, so a token would only be valid if both agree.)
+                    LifetimeValidator = (notBefore, expires, _, parameters) =>
+                    {
+                        var now = time.GetUtcNow().UtcDateTime;
+                        return expires is not null
+                            && now - parameters.ClockSkew <= expires
+                            && (notBefore is null || notBefore <= now + parameters.ClockSkew);
+                    },
                 };
             });
 

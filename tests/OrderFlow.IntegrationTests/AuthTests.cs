@@ -101,5 +101,18 @@ public sealed class AuthTests(ContainersFixture containers) : IDisposable
         Assert.Equal([HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized, HttpStatusCode.TooManyRequests], statuses);
     }
 
+    [Fact]
+    public async Task Access_tokens_stop_working_after_their_lifetime()
+    {
+        var customer = await _factory.NewCustomerAsync();
+
+        _factory.Time.Advance(TimeSpan.FromMinutes(59));
+        var nearlyExpired = await customer.GetAsync("/api/auth/me", Ct);
+        _factory.Time.Advance(TimeSpan.FromMinutes(2)); // 61 minutes: past the 60-minute lifetime and the 30 s skew
+        var expired = await customer.GetAsync("/api/auth/me", Ct);
+
+        Assert.Equal((HttpStatusCode.OK, HttpStatusCode.Unauthorized), (nearlyExpired.StatusCode, expired.StatusCode));
+    }
+
     public void Dispose() => _factory.Dispose();
 }
