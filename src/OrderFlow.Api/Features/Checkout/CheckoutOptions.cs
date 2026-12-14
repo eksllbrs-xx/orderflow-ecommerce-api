@@ -18,4 +18,11 @@ public sealed class CheckoutOptions
     /// <summary>A key still "in progress" after this long belongs to a request that died, and may be reused.</summary>
     [Range(1, 60)]
     public int AbandonedKeyMinutes { get; set; } = 5;
+
+    /// <summary>How often the background worker looks for expired orders.</summary>
+    [Range(1, 3600)]
+    public int ExpiryScanSeconds { get; set; } = 30;
+
+    /// <summary>Turns the expiry worker off (the integration tests run expiry explicitly instead).</summary>
+    public bool ExpiryWorkerEnabled { get; set; } = true;
 }

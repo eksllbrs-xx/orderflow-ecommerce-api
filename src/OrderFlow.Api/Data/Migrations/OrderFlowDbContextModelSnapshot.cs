@@ -55,6 +55,30 @@ namespace OrderFlow.Api.Data.Migrations
                     b.ToTable("idempotency_keys", (string)null);
                 });
 
+            modelBuilder.Entity("OrderFlow.Api.Data.ProcessedWebhook", b =>
+                {
+                    b.Property<string>("EventId")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<DateTime>("ReceivedUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("varchar(40)");
+
+                    b.HasKey("EventId");
+
+                    b.ToTable("processed_webhooks", (string)null);
+                });
+
             modelBuilder.Entity("OrderFlow.Domain.Cart.CartItem", b =>
                 {
                     b.Property<Guid>("UserId")
@@ -136,6 +160,10 @@ namespace OrderFlow.Api.Data.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("char(36)");
 
+                    b.Property<string>("CheckoutUrl")
+                        .HasMaxLength(300)
+                        .HasColumnType("varchar(300)");
+
                     b.Property<DateTime>("CreatedUtc")
                         .HasColumnType("datetime(6)");
 
@@ -144,6 +172,13 @@ namespace OrderFlow.Api.Data.Migrations
 
                     b.Property<DateTime>("ExpiresUtc")
                         .HasColumnType("datetime(6)");
+
+                    b.Property<DateTime?>("LatePaymentRefundedUtc")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("PaymentId")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -194,6 +229,9 @@ namespace OrderFlow.Api.Data.Migrations
                         });
 
                     b.HasKey("Id");
+
+                    b.HasIndex("PaymentId")
+                        .IsUnique();
 
                     b.HasIndex("CustomerId", "CreatedUtc");
 

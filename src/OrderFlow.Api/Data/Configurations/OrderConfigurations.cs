@@ -44,6 +44,10 @@ internal sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
         builder.HasMany(o => o.History).WithOne().HasForeignKey(h => h.OrderId).OnDelete(DeleteBehavior.Cascade);
         builder.Navigation(o => o.History).UsePropertyAccessMode(PropertyAccessMode.Field);
 
+        builder.Property(o => o.PaymentId).HasMaxLength(Order.PaymentIdMaxLength);
+        builder.Property(o => o.CheckoutUrl).HasMaxLength(Order.CheckoutUrlMaxLength);
+        builder.HasIndex(o => o.PaymentId).IsUnique(); // one payment per order (NULLs allowed until payment starts)
+
         builder.HasIndex(o => new { o.CustomerId, o.CreatedUtc });
         builder.HasIndex(o => new { o.Status, o.ExpiresUtc }); // the expiry worker's query
     }
@@ -91,5 +95,17 @@ internal sealed class IdempotencyRecordConfiguration : IEntityTypeConfiguration<
         builder.Property(r => r.Location).HasMaxLength(200);
         builder.HasIndex(r => r.CreatedUtc); // cleanup of old keys
         builder.Ignore(r => r.IsComplete);
+    }
+}
+
+internal sealed class ProcessedWebhookConfiguration : IEntityTypeConfiguration<ProcessedWebhook>
+{
+    public void Configure(EntityTypeBuilder<ProcessedWebhook> builder)
+    {
+        builder.ToTable("processed_webhooks");
+        builder.HasKey(w => w.EventId);
+        builder.Property(w => w.EventId).HasMaxLength(ProcessedWebhook.EventIdMaxLength);
+        builder.Property(w => w.Type).HasMaxLength(ProcessedWebhook.TypeMaxLength);
+        builder.Property(w => w.Outcome).HasMaxLength(100);
     }
 }

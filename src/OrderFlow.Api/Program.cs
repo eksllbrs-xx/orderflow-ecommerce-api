@@ -1,13 +1,17 @@
+using System.Net.Http.Headers;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using OrderFlow.Api.Data;
 using OrderFlow.Api.Features.Auth;
 using OrderFlow.Api.Features.Cart;
 using OrderFlow.Api.Features.Checkout;
 using OrderFlow.Api.Features.Orders;
+using OrderFlow.Api.Features.Payments;
 using OrderFlow.Api.Features.Products;
-using OrderFlow.Api.Infrastructure;
 using OrderFlow.Api.Infrastructure.Auth;
+using OrderFlow.Api.Infrastructure.Payments;
+using OrderFlow.Api.Infrastructure;
 using Scalar.AspNetCore;
 using Serilog;
 
@@ -44,6 +48,22 @@ builder.Services.AddOptions<CheckoutOptions>()
     .ValidateDataAnnotations()
     .ValidateOnStart();
 builder.Services.AddScoped<IdempotencyGate>();
+builder.Services.AddScoped<OrderExpiry>();
+builder.Services.AddHostedService<OrderExpiryWorker>();
+
+// Payments (ADR-001, ADR-004)
+builder.Services.AddOptions<PaymentsOptions>()
+    .BindConfiguration(PaymentsOptions.SectionName)
+    .ValidateDataAnnotations()
+    .ValidateOnStart();
+builder.Services.AddHttpClient<IPaymentGateway, FakePayGateway>(FakePayGateway.HttpClientName, (services, http) =>
+{
+    var payments = services.GetRequiredService<IOptions<PaymentsOptions>>().Value;
+    http.BaseAddress = new Uri(payments.BaseUrl.TrimEnd('/') + "/");
+    http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", payments.ApiKey);
+    http.Timeout = TimeSpan.FromSeconds(10);
+});
+builder.Services.AddScoped<PaymentWebhookProcessor>();
 
 var app = builder.Build();
 
@@ -67,6 +87,7 @@ app.MapProductEndpoints();
 app.MapCartEndpoints();
 app.MapCheckoutEndpoints();
 app.MapOrderEndpoints();
+app.MapPaymentEndpoints();
 
 app.Run();
 

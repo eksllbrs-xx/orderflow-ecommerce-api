@@ -34,6 +34,11 @@ services:
       dockerfile: src/OrderFlow.FakePay/Dockerfile
     environment:
       ASPNETCORE_ENVIRONMENT: Development
+      FakePay__ApiKey: ${FAKEPAY_API_KEY:?set it in .env}
+      FakePay__WebhookSecret: ${FAKEPAY_WEBHOOK_SECRET:?set it in .env}
+      FakePay__WebhookUrl: "http://api:8080/api/payments/webhook"
+      FakePay__PublicBaseUrl: "http://localhost:${FAKEPAY_PORT:-8090}" # checkout URLs open in your browser
+      FakePay__DuplicateDeliveries: ${FAKEPAY_DUPLICATE_DELIVERIES:-false}
     ports:
       - "${FAKEPAY_PORT:-8090}:8080"
 
@@ -55,6 +60,9 @@ services:
       Jwt__SigningKey: ${JWT_SIGNING_KEY:?set it in .env}
       SeedAdmin__Email: ${SEED_ADMIN_EMAIL:-}
       SeedAdmin__Password: ${SEED_ADMIN_PASSWORD:-}
+      Payments__BaseUrl: "http://fakepay:8080"
+      Payments__ApiKey: ${FAKEPAY_API_KEY:?set it in .env}
+      Payments__WebhookSecret: ${FAKEPAY_WEBHOOK_SECRET:?set it in .env}
     ports:
       - "${API_PORT:-8080}:8080"
 

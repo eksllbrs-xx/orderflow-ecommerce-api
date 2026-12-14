@@ -19,11 +19,13 @@ public sealed record OrderLineResponse(Guid ProductId, string Sku, string Name, 
 
 public sealed record OrderResponse(
     Guid Id, Guid CustomerId, OrderStatus Status, decimal Total, string Currency,
-    DateTime CreatedUtc, DateTime ExpiresUtc, ShippingAddressDto ShipTo, IReadOnlyList<OrderLineResponse> Lines)
+    DateTime CreatedUtc, DateTime ExpiresUtc, ShippingAddressDto ShipTo, IReadOnlyList<OrderLineResponse> Lines,
+    string? PaymentId, string? CheckoutUrl, DateTime? LatePaymentRefundedUtc)
 {
     public static OrderResponse From(Order o) => new(
         o.Id, o.CustomerId, o.Status, o.Total, Order.Currency, o.CreatedUtc, o.ExpiresUtc, ShippingAddressDto.From(o.ShipTo),
-        [.. o.Lines.Select(l => new OrderLineResponse(l.ProductId, l.Sku, l.Name, l.UnitPrice, l.Quantity, l.LineTotal))]);
+        [.. o.Lines.Select(l => new OrderLineResponse(l.ProductId, l.Sku, l.Name, l.UnitPrice, l.Quantity, l.LineTotal))],
+        o.PaymentId, o.CheckoutUrl, o.LatePaymentRefundedUtc);
 }
 
 public sealed record OrderHistoryEntry(OrderStatus? From, OrderStatus To, string Actor, DateTime AtUtc);
