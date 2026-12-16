@@ -46,6 +46,8 @@ internal sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
 
         builder.Property(o => o.PaymentId).HasMaxLength(Order.PaymentIdMaxLength);
         builder.Property(o => o.CheckoutUrl).HasMaxLength(Order.CheckoutUrlMaxLength);
+        builder.Property(o => o.Carrier).HasMaxLength(Order.CarrierMaxLength);
+        builder.Property(o => o.TrackingNumber).HasMaxLength(Order.TrackingNumberMaxLength);
         builder.HasIndex(o => o.PaymentId).IsUnique(); // one payment per order (NULLs allowed until payment starts)
 
         builder.HasIndex(o => new { o.CustomerId, o.CreatedUtc });

@@ -145,4 +145,71 @@ public class OrderTests
         Assert.False(order.NeedsLatePaymentRefund);
         Assert.Throws<InvalidOperationException>(() => order.RecordLatePaymentRefund(Now.AddMinutes(18)));
     }
+
+    private static Order PaidOrder()
+    {
+        var order = NewOrder(Line("MUG-1", 349.50m, 1));
+        order.MarkPaid("pay_1", Now.AddMinutes(2));
+        return order;
+    }
+
+    [Fact]
+    public void Shipping_a_paid_order_records_the_carrier_tracking_number_and_who_shipped_it()
+    {
+        var order = PaidOrder();
+        var admin = Actor.Admin(Guid.NewGuid());
+
+        order.Ship("  LBC Express ", " 1234-5678 ", admin, Now.AddHours(1));
+
+        Assert.Equal(OrderStatus.Shipped, order.Status);
+        Assert.Equal(("LBC Express", "1234-5678"), (order.Carrier, order.TrackingNumber));
+        Assert.Equal((OrderStatus.Paid, OrderStatus.Shipped, admin), (order.History[^1].From!.Value, order.History[^1].To, order.History[^1].Actor));
+    }
+
+    [Theory]
+    [InlineData("", "1234", "carrier")]
+    [InlineData("   ", "1234", "carrier")]
+    [InlineData("LBC", "", "trackingNumber")]
+    public void Shipping_needs_a_carrier_and_a_tracking_number(string carrier, string tracking, string field)
+    {
+        var order = PaidOrder();
+
+        var error = Assert.Throws<DomainValidationException>(() => order.Ship(carrier, tracking, "admin:x", Now.AddHours(1)));
+
+        Assert.Contains(field, error.Errors.Keys);
+        Assert.Equal(OrderStatus.Paid, order.Status);
+        Assert.Null(order.Carrier);
+    }
+
+    [Fact]
+    public void Carrier_and_tracking_number_have_length_limits()
+    {
+        var order = PaidOrder();
+
+        var error = Assert.Throws<DomainValidationException>(() => order.Ship(
+            new string('c', Order.CarrierMaxLength + 1), new string('t', Order.TrackingNumberMaxLength + 1), "admin:x", Now.AddHours(1)));
+
+        Assert.Equal(["carrier", "trackingNumber"], error.Errors.Keys.Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public void An_unpaid_order_cannot_be_shipped_and_the_status_error_comes_first()
+    {
+        var order = NewOrder(Line("MUG-1", 349.50m, 1));
+
+        var error = Assert.Throws<DomainValidationException>(() => order.Ship("", "", "admin:x", Now.AddMinutes(1)));
+
+        Assert.Equal(["status"], error.Errors.Keys);
+        Assert.Equal(OrderStatus.PendingPayment, order.Status);
+    }
+
+    [Fact]
+    public void An_order_ships_only_once()
+    {
+        var order = PaidOrder();
+        order.Ship("LBC", "1", "admin:x", Now.AddHours(1));
+
+        Assert.Throws<DomainValidationException>(() => order.Ship("J&T", "2", "admin:x", Now.AddHours(2)));
+        Assert.Equal(("LBC", "1"), (order.Carrier, order.TrackingNumber));
+    }
 }

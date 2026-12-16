@@ -20,6 +20,8 @@ public sealed class Order
     public const int ActorMaxLength = 60;
     public const int PaymentIdMaxLength = 64;
     public const int CheckoutUrlMaxLength = 300;
+    public const int CarrierMaxLength = 40;
+    public const int TrackingNumberMaxLength = 60;
 
     private readonly List<OrderLine> _lines = [];
     private readonly List<OrderStatusChange> _history = [];
@@ -87,6 +89,12 @@ public sealed class Order
     /// </summary>
     public DateTime? LatePaymentRefundedUtc { get; private set; }
 
+    /// <summary>Who carries the parcel, set when the order is shipped.</summary>
+    public string? Carrier { get; private set; }
+
+    /// <summary>The carrier's tracking number, set when the order is shipped.</summary>
+    public string? TrackingNumber { get; private set; }
+
     /// <summary>Incremented by every change; an optimistic-concurrency token.</summary>
     public int Version { get; private set; }
 
@@ -143,6 +151,37 @@ public sealed class Order
     {
         TransitionTo(OrderStatus.Paid, Actor.PaymentGateway, nowUtc);
         PaymentId ??= paymentId;
+    }
+
+    /// <summary>Hands a paid order to a carrier. Only a <see cref="OrderStatus.Paid"/> order can be shipped.</summary>
+    public void Ship(string carrier, string trackingNumber, string actor, DateTime nowUtc)
+    {
+        if (!OrderStatusTransitions.CanMove(Status, OrderStatus.Shipped))
+        {
+            throw new DomainValidationException("status", $"An order that is {Status} cannot become {OrderStatus.Shipped}.");
+        }
+
+        carrier = carrier?.Trim() ?? string.Empty;
+        trackingNumber = trackingNumber?.Trim() ?? string.Empty;
+        var errors = new Dictionary<string, string[]>();
+        if (carrier.Length is 0 or > CarrierMaxLength)
+        {
+            errors["carrier"] = [$"Carrier is required, at most {CarrierMaxLength} characters."];
+        }
+
+        if (trackingNumber.Length is 0 or > TrackingNumberMaxLength)
+        {
+            errors["trackingNumber"] = [$"Tracking number is required, at most {TrackingNumberMaxLength} characters."];
+        }
+
+        if (errors.Count > 0)
+        {
+            throw new DomainValidationException(errors);
+        }
+
+        TransitionTo(OrderStatus.Shipped, actor, nowUtc);
+        Carrier = carrier;
+        TrackingNumber = trackingNumber;
     }
 
     /// <summary>True if a successful payment for this order now has to be given back.</summary>

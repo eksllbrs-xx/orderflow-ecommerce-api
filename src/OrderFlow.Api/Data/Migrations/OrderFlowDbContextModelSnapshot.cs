@@ -160,6 +160,10 @@ namespace OrderFlow.Api.Data.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("char(36)");
 
+                    b.Property<string>("Carrier")
+                        .HasMaxLength(40)
+                        .HasColumnType("varchar(40)");
+
                     b.Property<string>("CheckoutUrl")
                         .HasMaxLength(300)
                         .HasColumnType("varchar(300)");
@@ -188,6 +192,10 @@ namespace OrderFlow.Api.Data.Migrations
                     b.Property<decimal>("Total")
                         .HasPrecision(12, 2)
                         .HasColumnType("decimal(12,2)");
+
+                    b.Property<string>("TrackingNumber")
+                        .HasMaxLength(60)
+                        .HasColumnType("varchar(60)");
 
                     b.Property<int>("Version")
                         .IsConcurrencyToken()

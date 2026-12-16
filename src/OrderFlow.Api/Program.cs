@@ -87,6 +87,7 @@ app.MapProductEndpoints();
 app.MapCartEndpoints();
 app.MapCheckoutEndpoints();
 app.MapOrderEndpoints();
+app.MapFulfilmentEndpoints();
 app.MapPaymentEndpoints();
 
 app.Run();
