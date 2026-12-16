@@ -53,6 +53,9 @@ OrderFlow handles each of these explicitly, and every case is covered by an auto
 
 ### Orders
 - FR-13 Order states: `PendingPayment → Paid → Shipped → Delivered`. `PendingPayment` can also become `Cancelled` (by the customer), `Expired` or `PaymentFailed`. `Paid` can become `Refunded` (by an admin). Any other transition is rejected with `400`.
+  - **Ship** (admin): a `Paid` order is handed to a carrier; the carrier name and tracking number are required and shown to the customer.
+  - **Deliver** (admin): a `Shipped` order becomes `Delivered`.
+  - **Refund** (admin): a `Paid` order that has not shipped is refunded at the gateway, and its stock is returned. If the gateway fails, nothing changes.
 - FR-14 Customers see only their own orders, and admins see all, with status filter and paging.
 - FR-15 Every order status change is recorded with time and actor (order history).
 

@@ -52,7 +52,7 @@ erDiagram
     USERS { guid Id PK; string Email UK; string PasswordHash; string FullName; string Role }
     PRODUCTS { guid Id PK; string Sku UK; string Name; string Category; decimal Price; int StockOnHand; bool IsActive; datetime UpdatedUtc }
     CART_ITEMS { guid UserId PK,FK; guid ProductId PK,FK; int Quantity }
-    ORDERS { guid Id PK; guid CustomerId FK; string Status; decimal Total; string PaymentId UK; string CheckoutUrl; datetime LatePaymentRefundedUtc; datetime CreatedUtc; datetime ExpiresUtc; int Version }
+    ORDERS { guid Id PK; guid CustomerId FK; string Status; decimal Total; string PaymentId UK; string CheckoutUrl; datetime LatePaymentRefundedUtc; string Carrier; string TrackingNumber; datetime CreatedUtc; datetime ExpiresUtc; int Version }
     ORDER_LINES { guid OrderId PK,FK; guid ProductId PK; string Sku; string Name; decimal UnitPrice; int Quantity }
     ORDER_HISTORY { long Id PK; guid OrderId FK; string From; string To; string Actor; datetime AtUtc }
     IDEMPOTENCY_KEYS { guid UserId PK; string Key PK; string RequestHash; int StatusCode; longtext ResponseBody; string Location; datetime CreatedUtc }
@@ -68,6 +68,7 @@ erDiagram
 | Overselling | `UPDATE products SET StockOnHand = StockOnHand - @q WHERE Id = @id AND StockOnHand >= @q` for every line, in one transaction. Zero rows updated means "insufficient stock" and everything rolls back (ADR-002). | Race test: 10 buyers, 3 items |
 | Retried checkout | `Idempotency-Key` header. The key row is inserted **first**, so its primary key decides which concurrent request does the work. The finished response is stored and replayed (ADR-003). | Duplicate and concurrent-same-key tests |
 | Duplicate or late webhooks | HMAC signature with timestamp; event id stored in `processed_webhooks` in the same transaction as the order change; order `Version` concurrency token (ADR-004). | Duplicate-delivery, bad-signature, paid-after-expiry tests |
+| Two changes to one order at once | Each status change starts with `SELECT … FOR UPDATE` on the order row, so concurrent changes queue instead of deadlocking (ADR-009). | Simultaneous cancels and refunds, ship-versus-refund race |
 | Abandoned checkouts | Background worker expires `PendingPayment` orders after 15 minutes and returns their stock. | Fake-clock tests, including the worker's own timer |
 
 ## 5. Payment flow
@@ -105,7 +106,7 @@ The payment session is a separate call from checkout (ADR-008), so checkout neve
 | POST | `/api/orders/{id}/payment` | customer (own, unpaid) | Start paying: gateway checkout URL (safe to repeat) |
 | GET | `/api/orders` · `/api/orders/{id}` · `/api/orders/{id}/history` | customer (own) / admin | Orders |
 | POST | `/api/orders/{id}/cancel` | customer (own, unpaid) / admin | Cancel |
-| POST | `/api/orders/{id}/ship` · `/deliver` · `/refund` | admin | Fulfilment |
+| POST | `/api/orders/{id}/ship` · `/deliver` · `/refund` | admin | Ship (carrier + tracking number), deliver, or refund a paid, unshipped order |
 | POST | `/api/payments/webhook` | FakePay (signature) | Payment results |
 | GET | `/health` · `/health/ready` | public | Liveness / readiness |
 
@@ -117,4 +118,4 @@ The payment session is a separate call from checkout (ADR-008), so checkout neve
 | 2 | **Auth & catalog** | Register / login, admin seeding, product CRUD, search and paging, HybridCache with invalidation |
 | 3 | **Cart & checkout** | Cart, atomic stock reservation, idempotent checkout, race tests |
 | 4 | **Payments** | FakePay sessions, signed webhooks with retries, dedupe, order state machine, expiry worker |
-| 5 | **Fulfilment & docs** | Ship / deliver / refund, order history, README, review |
+| 5 | **Fulfilment & docs** | Ship / deliver / refund, order history, README, review (done) |
