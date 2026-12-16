@@ -10,7 +10,7 @@ A REST API for an online shop, built with **ASP.NET Core 10**, **MySQL** and **R
 
 Payments go through **FakePay**, a payment-gateway simulator included in this repository. It has signed webhooks, retries, duplicate deliveries and refunds, so the whole system runs locally **with no third-party account or subscription**.
 
-> **Project status: ✅ all five planned steps done.** Accounts, the product catalog and its cache, the cart, stock reservation and idempotent checkout, payments through the bundled FakePay simulator with signed webhooks, order expiry, cancellation, shipping, delivery and admin refunds, health checks, Docker Compose and CI. Known gaps are listed under [possible next steps](#possible-next-steps).
+> **Project status:  all five planned steps done.** Accounts, the product catalog and its cache, the cart, stock reservation and idempotent checkout, payments through the bundled FakePay simulator with signed webhooks, order expiry, cancellation, shipping, delivery and admin refunds, health checks, Docker Compose and CI. Known gaps are listed under [possible next steps](#possible-next-steps).
 
 ## What it demonstrates
 
