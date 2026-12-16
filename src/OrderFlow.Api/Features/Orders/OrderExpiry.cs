@@ -45,6 +45,7 @@ public sealed class OrderExpiry(OrderFlowDbContext db, IOptions<CheckoutOptions>
     {
         db.ChangeTracker.Clear();
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await OrderLocks.LockAsync(db, id, ct); // a payment for this order waits, or is waited for (ADR-009)
         var order = await db.Orders.Include(o => o.Lines).SingleAsync(o => o.Id == id, ct);
         if (order.Status != OrderStatus.PendingPayment)
         {

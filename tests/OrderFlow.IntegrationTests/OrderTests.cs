@@ -76,6 +76,8 @@ public sealed class OrderTests(ContainersFixture containers) : IDisposable
         var responses = await Task.WhenAll(Enumerable.Range(0, 10).Select(_ => customer.PostAsync($"/api/orders/{order.Id}/cancel", null, Ct)));
 
         Assert.Single(responses, r => r.StatusCode == HttpStatusCode.OK);
+        Assert.All(responses.Where(r => r.StatusCode != HttpStatusCode.OK),
+            r => Assert.Contains(r.StatusCode, new[] { HttpStatusCode.Conflict, HttpStatusCode.BadRequest })); // never a 500
         Assert.Equal(10, await _factory.StockOfAsync(productId));
     }
 

@@ -71,7 +71,7 @@ public sealed partial class PaymentWebhookProcessor(
 
     private async Task<string> ApplyAsync(PaymentEvent evt, DateTime now, CancellationToken ct)
     {
-        var order = Guid.TryParse(evt.Data.Reference, out var orderId)
+        var order = Guid.TryParse(evt.Data.Reference, out var orderId) && await OrderLocks.LockAsync(db, orderId, ct) // ADR-009
             ? await db.Orders.Include(o => o.Lines).SingleOrDefaultAsync(o => o.Id == orderId, ct)
             : null;
         if (order is null)

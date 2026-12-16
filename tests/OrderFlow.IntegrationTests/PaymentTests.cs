@@ -158,7 +158,9 @@ public sealed class PaymentTests(ContainersFixture containers) : IDisposable
     private static string Event(Guid reference, string type = "payment.succeeded", string id = "evt_manual_1", decimal amount = 100m) =>
         JsonSerializer.Serialize(new
         {
-            id, type, createdAt = "2027-01-01T00:00:00Z",
+            id,
+            type,
+            createdAt = "2027-01-01T00:00:00Z",
             data = new { paymentId = "pay_x", reference = reference.ToString(), amount, currency = "PHP" },
         });
 

@@ -65,6 +65,7 @@ public static class OrderEndpoints
         }
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await OrderLocks.LockAsync(db, id, ct); // concurrent changes to this order wait here (ADR-009)
         var order = await db.Orders.Include(o => o.Lines).SingleAsync(o => o.Id == id, ct);
         var actor = user.IsAdmin() ? Actor.Admin(user.GetUserId()) : Actor.Customer(user.GetUserId());
         order.TransitionTo(OrderStatus.Cancelled, actor, time.GetUtcNow().UtcDateTime); // → 400 unless PendingPayment
