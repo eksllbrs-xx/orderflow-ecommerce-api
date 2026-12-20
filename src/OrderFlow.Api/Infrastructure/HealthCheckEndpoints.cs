@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using OrderFlow.Api.Data;
+using OrderFlow.Api.Features.Reports;
 
 namespace OrderFlow.Api.Infrastructure;
 
@@ -11,13 +12,14 @@ public static class HealthCheckEndpoints
     {
         services.AddHealthChecks()
             .AddDbContextCheck<OrderFlowDbContext>("database", tags: [ReadyTag])
-            .AddCheck<RedisSetup.RedisHealthCheck>("redis", tags: [ReadyTag], timeout: TimeSpan.FromSeconds(5));
+            .AddCheck<RedisSetup.RedisHealthCheck>("redis", tags: [ReadyTag], timeout: TimeSpan.FromSeconds(5))
+            .AddCheck<TimeZoneHealthCheck>("mysql-time-zone", tags: [ReadyTag], timeout: TimeSpan.FromSeconds(5));
         return services;
     }
 
     /// <summary>
     /// /health        – liveness: the process is up (no dependencies checked).
-    /// /health/ready  – readiness: MySQL and Redis are reachable and the app should receive traffic.
+    /// /health/ready  – readiness: MySQL and Redis are reachable, MySQL knows the shop's time zone, and the app should receive traffic.
     /// </summary>
     public static IEndpointRouteBuilder MapOrderFlowHealthChecks(this IEndpointRouteBuilder app)
     {

@@ -9,6 +9,7 @@ using OrderFlow.Api.Features.Checkout;
 using OrderFlow.Api.Features.Orders;
 using OrderFlow.Api.Features.Payments;
 using OrderFlow.Api.Features.Products;
+using OrderFlow.Api.Features.Reports;
 using OrderFlow.Api.Infrastructure.Auth;
 using OrderFlow.Api.Infrastructure.Payments;
 using OrderFlow.Api.Infrastructure;
@@ -64,6 +65,7 @@ builder.Services.AddHttpClient<IPaymentGateway, FakePayGateway>(FakePayGateway.H
     http.Timeout = TimeSpan.FromSeconds(10);
 });
 builder.Services.AddScoped<PaymentWebhookProcessor>();
+builder.Services.AddReports();
 
 var app = builder.Build();
 
@@ -89,6 +91,7 @@ app.MapCheckoutEndpoints();
 app.MapOrderEndpoints();
 app.MapFulfilmentEndpoints();
 app.MapPaymentEndpoints();
+app.MapReportEndpoints();
 
 app.Run();
 
