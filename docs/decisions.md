@@ -115,3 +115,23 @@ Admin stock adjustments (deliveries, write-offs) use the same kind of statement:
 **Consequences.** Changes to the same order run one after another. Changes to different orders don't block each other. The lock is held only for the transaction. The admin refund is the exception: it keeps the lock while it calls the gateway, so that a ship request can't slip in between the refund and the status change. The FakePay call is short, and a gateway timeout is a `503` with nothing saved. One gap remains: if FakePay refunds and the database then fails before the commit, the order stays `Paid` with its payment refunded. FakePay's `payment.refunded` webhook is acknowledged but not acted on yet, so that case needs a manual check. Reconciling the order from that webhook is listed as a next step.
 
 **Verified.** With the lock, the simultaneous-cancel test (every losing cancel must get a `409` or `400`), 8 simultaneous admin refunds, 5 rounds of ship-versus-refund and the expiry-versus-payment race all passed in 3 of 3 runs. Without it, the cancel test failed in 3 of 3 runs.
+
+## ADR-010: Sales reports from the order history, in the shop's time zone
+
+**Context.** The [OrderFlow Insights](https://github.com/eksllbrs-xx/orderflow-insights) dashboard needs sales figures for date ranges. Adding up orders in the browser would move every order over the network and put business rules in JavaScript. Two definitions also had to be settled: *when* a sale counts, and *which day* a timestamp belongs to.
+
+**Decision.**
+- Read-only admin endpoints under `/api/admin/reports`, each answered by **one aggregate SQL query**, run on the context's connection with named parameters.
+- A sale counts at the `order_history` row where the order became `Paid`, and a refund at the row where it became `Refunded`, each on its own day. So past days never change, and a refund can fall in a later period than its sale. A late payment on an expired order is not a sale.
+- Days are calendar days in `Reports:TimeZone` (default `Asia/Manila`). Range limits are converted to UTC in C#, so the `WHERE` clauses compare plain timestamps and can use an index. Grouping by day uses `CONVERT_TZ` with the named zone, which handles daylight saving. That needs MySQL's time-zone tables: the official `mysql:8.4` image loads them, but some managed services don't, so `/health/ready` runs `CONVERT_TZ` and reports not ready if it returns `NULL`.
+- New indexes: `order_history (To, AtUtc, OrderId)`, which covers the sales queries, and `orders (CreatedUtc)`.
+- Demo data comes from `tools/OrderFlow.DemoData`. It builds orders through the domain classes with past timestamps, so every status change follows the state machine. SKUs start with `DEMO-` and emails end with `@demo.invalid`.
+
+**Consequences.** The rules live next to the data and are tested against real MySQL with hand-computed figures, including orders a minute on either side of Manila midnight. Checked with `EXPLAIN ANALYZE` on 1,396 demo orders:
+- Summary and sales by day read only the matching history rows through the covering index (961 rows for 90 days, under 4 ms).
+- Top products needed a `JOIN_ORDER` hint. Without it, MySQL started from every order line ever sold and looked up each one's history, so the cost grew with the whole history. For 7 days the hint cut the rows read from 2,015 lines to 136, and the time from 10.9 ms to 0.6 ms.
+- Orders by status uses the `CreatedUtc` index for short ranges. For a 90-day range, which covers most orders, MySQL rightly prefers a scan.
+
+These numbers come from a small data set and only show that the plans are sound; they say nothing about performance at scale. Low stock sums each listed product's sales with a subquery over that product's order lines, which is fine for up to 100 listed products.
+
+**Verified by.** `ReportTests` (23 tests) and `DemoDataTests` (2), plus `ReportRangeTests` (12 unit tests, including a 23-hour daylight-saving day in New York). In an experiment, run once and reverted, grouping by the UTC date instead of the Manila date made the sales-by-day test fail.

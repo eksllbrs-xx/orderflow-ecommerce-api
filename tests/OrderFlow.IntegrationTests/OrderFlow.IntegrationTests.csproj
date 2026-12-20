@@ -10,6 +10,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\OrderFlow.Api\OrderFlow.Api.csproj" />
+    <ProjectReference Include="..\..\tools\OrderFlow.DemoData\OrderFlow.DemoData.csproj" Aliases="demodata" />
     <!-- Aliased: FakePay and the API both have a public top-level Program class. -->
     <ProjectReference Include="..\..\src\OrderFlow.FakePay\OrderFlow.FakePay.csproj" Aliases="fakepay" />
   </ItemGroup>

@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Generates demo data for a local OrderFlow database (see README). Never run it against a real shop. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\OrderFlow.Api\OrderFlow.Api.csproj" />
+  </ItemGroup>
+
+</Project>

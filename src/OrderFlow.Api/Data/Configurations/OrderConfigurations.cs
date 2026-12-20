@@ -52,6 +52,7 @@ internal sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
 
         builder.HasIndex(o => new { o.CustomerId, o.CreatedUtc });
         builder.HasIndex(o => new { o.Status, o.ExpiresUtc }); // the expiry worker's query
+        builder.HasIndex(o => o.CreatedUtc); // reports: orders created in a range
     }
 }
 
@@ -81,6 +82,7 @@ internal sealed class OrderStatusChangeConfiguration : IEntityTypeConfiguration<
         builder.Property(h => h.From).HasConversion<string>().HasMaxLength(20);
         builder.Property(h => h.To).HasConversion<string>().HasMaxLength(20);
         builder.Property(h => h.Actor).HasMaxLength(Order.ActorMaxLength);
+        builder.HasIndex(h => new { h.To, h.AtUtc, h.OrderId }); // reports: orders paid / refunded in a range
     }
 }
 

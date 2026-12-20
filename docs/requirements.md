@@ -59,6 +59,10 @@ OrderFlow handles each of these explicitly, and every case is covered by an auto
 - FR-14 Customers see only their own orders, and admins see all, with status filter and paging.
 - FR-15 Every order status change is recorded with time and actor (order history).
 
+### Reports (added for the OrderFlow Insights dashboard)
+- FR-16 Admins can read sales reports for a range of calendar days in the shop's time zone (`Asia/Manila` by default): a summary with the previous period for comparison, sales by day (days without sales included), top products by net sales or units, orders by status, and low-stock products with their last 30 days of sales. A sale counts on the day the order became `Paid`, a refund on the day it became `Refunded`. Ranges are at most 366 days.
+- FR-17 A command-line tool fills a **local** database with generated demo data (products, customers and 120 days of orders) so the reports have something to show. It refuses to run without an explicit flag, against a non-local host, or twice on the same database.
+
 ## 4. Non-functional requirements
 
 | ID | Area | Requirement |

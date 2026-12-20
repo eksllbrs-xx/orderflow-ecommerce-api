@@ -238,6 +238,8 @@ namespace OrderFlow.Api.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CreatedUtc");
+
                     b.HasIndex("PaymentId")
                         .IsUnique();
 
@@ -309,6 +311,8 @@ namespace OrderFlow.Api.Data.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("OrderId");
+
+                    b.HasIndex("To", "AtUtc", "OrderId");
 
                     b.ToTable("order_history", (string)null);
                 });

@@ -108,6 +108,7 @@ The payment session is a separate call from checkout (ADR-008), so checkout neve
 | POST | `/api/orders/{id}/cancel` | customer (own, unpaid) / admin | Cancel |
 | POST | `/api/orders/{id}/ship` · `/deliver` · `/refund` | admin | Ship (carrier + tracking number), deliver, or refund a paid, unshipped order |
 | POST | `/api/payments/webhook` | FakePay (signature) | Payment results |
+| GET | `/api/admin/reports/summary` · `/sales-by-day` · `/top-products` · `/orders-by-status` · `/low-stock` | admin | Sales reports for a date range (ADR-010) |
 | GET | `/health` · `/health/ready` | public | Liveness / readiness |
 
 ## 7. Development plan
