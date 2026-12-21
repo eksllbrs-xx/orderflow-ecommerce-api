@@ -69,6 +69,7 @@ builder.Services.AddReports();
 
 var app = builder.Build();
 
+app.UseTrustedProxies(); // first, so rate limiting and logs see the real client address (ADR-011)
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 app.UseSerilogRequestLogging();
