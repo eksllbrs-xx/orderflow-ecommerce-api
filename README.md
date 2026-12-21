@@ -27,7 +27,7 @@ Payments go through **FakePay**, a payment-gateway simulator included in this re
 
 ## Features
 
-- Customer sign-up and sign-in with hashed passwords and JWT access tokens; the first admin is seeded from configuration; per-IP rate limit on `/api/auth/*`; the same error for an unknown email and a wrong password
+- Customer sign-up and sign-in with hashed passwords and JWT access tokens; the first admin is seeded from configuration; per-IP rate limit on `/api/auth/*`, which also works behind a trusted reverse proxy without letting clients fake their address; the same error for an unknown email and a wrong password
 - Product catalog: create, update, deactivate; search by name or SKU, category filter, sorting, paging; prices in PHP with at most two decimals; unique SKUs
 - **Atomic stock adjustments**: 20 simultaneous deliveries all count (a read-then-write version lost 16 of them in a test)
 - **Product cache**: memory + Redis via HybridCache. Repeat reads skip MySQL, 50 simultaneous misses cause one query, a second API instance reads from Redis, and every admin change clears the cache. All of this is shown by tests
@@ -177,6 +177,7 @@ dotnet run --launch-profile http    # http://localhost:5135
 | `Jwt:AccessTokenMinutes` | `Jwt__AccessTokenMinutes` | Access-token lifetime (60) |
 | `SeedAdmin:Email` / `SeedAdmin:Password` | `SeedAdmin__…` | First admin account, created if missing |
 | `Auth:RateLimitPermitLimit` / `Auth:RateLimitWindowSeconds` | `Auth__…` | Auth rate limit per IP (10 per 60 s) |
+| `ForwardedHeaders:TrustedProxies` | `ForwardedHeaders__TrustedProxies__0`, `__1`, … | IP addresses of reverse proxies whose `X-Forwarded-For` is believed, so the rate limit sees each client's real address (none: the header is ignored). [ADR-011](docs/decisions.md#adr-011-trust-x-forwarded-for-only-from-configured-proxies) |
 | `Cache:ProductSeconds` / `Cache:LocalSeconds` | `Cache__…` | How long product reads stay in Redis / in memory (60 s / 10 s) |
 | `Cache:InstanceName` | `Cache__InstanceName` | Redis key prefix (`orderflow:`) |
 | `Checkout:PaymentWindowMinutes` | `Checkout__PaymentWindowMinutes` | How long an unpaid order holds its stock (15) |
@@ -199,7 +200,7 @@ Secrets are never committed. Use `.env` (git-ignored) for Docker, and user-secre
 dotnet test
 ```
 
-The integration tests start disposable MySQL and Redis containers through Testcontainers, so **Docker must be running**. FakePay runs in memory next to the API in each test, wired so that its webhooks reach the API, and both share a fake clock that tests move forward to trigger expiry. Current suite: **187 tests** (84 unit + 103 integration). They cover the order state machine and order rules, product and cart rules, sign-up and sign-in, roles, rate limiting, catalog search and paging, concurrent stock adjustments, the cart, checkout races and lock ordering, the sales reports (figures checked by hand, time-zone edges, validation, access) and demo data, idempotency keys, cancellation, shipping, delivery and refunds (including a failing gateway and concurrent admins), order visibility, payment sessions, webhook signatures, duplicate and retried deliveries, expiry (including the worker's own timer), late-payment refunds, the expiry-versus-payment race, the FakePay simulator itself, the cache (hits, stampede, invalidation, a second instance reading from Redis) and health checks. A SQL-counting interceptor in the tests shows exactly when MySQL is queried.
+The integration tests start disposable MySQL and Redis containers through Testcontainers, so **Docker must be running**. FakePay runs in memory next to the API in each test, wired so that its webhooks reach the API, and both share a fake clock that tests move forward to trigger expiry. Current suite: **192 tests** (84 unit + 108 integration). They cover the order state machine and order rules, product and cart rules, sign-up and sign-in, roles, rate limiting (also behind a trusted proxy), catalog search and paging, concurrent stock adjustments, the cart, checkout races and lock ordering, the sales reports (figures checked by hand, time-zone edges, validation, access) and demo data, idempotency keys, cancellation, shipping, delivery and refunds (including a failing gateway and concurrent admins), order visibility, payment sessions, webhook signatures, duplicate and retried deliveries, expiry (including the worker's own timer), late-payment refunds, the expiry-versus-payment race, the FakePay simulator itself, the cache (hits, stampede, invalidation, a second instance reading from Redis) and health checks. A SQL-counting interceptor in the tests shows exactly when MySQL is queried.
 
 ## Roadmap
 
