@@ -26,6 +26,11 @@ public sealed class ContainersFixture : IAsyncLifetime
         new MySqlConnectionStringBuilder(_mySql.GetConnectionString())
         {
             Database = $"orderflow_{Guid.NewGuid():N}",
+            // No TLS to this local, throwaway server. MySql.Data 26.10 keeps per-connection-string TLS state in
+            // static dictionaries that are not safely shared between threads (Ssl.StartSSLAsync), and many test
+            // apps, each with a new connection string, open their first connection at the same moment. One CI run
+            // failed with "Operations that change non-concurrent collections must have exclusive access" there.
+            SslMode = MySqlSslMode.Disabled,
         }.ConnectionString;
 
     public async ValueTask InitializeAsync() => await Task.WhenAll(_mySql.StartAsync(), _redis.StartAsync());
